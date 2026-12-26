@@ -21,7 +21,7 @@ SIM_MAP = {"gd_slope": 1.0856, "gd_intercept": -0.0776, "total_goals": 2.3205}
 
 
 @st.cache_data(ttl=3600)
-def _load(api_key: str | None) -> tuple[list[Match], str]:
+def _load(api_key: str | None) -> tuple[list[Match], str, dict[str, str]]:
     return load_matches(api_key)
 
 
@@ -43,7 +43,7 @@ def main() -> None:
     """Render the ranking table for a season and round cutoff."""
     st.set_page_config(page_title="Ranking do Brasileirão", layout="wide")
     st.header("Ranking do Brasileirão")
-    matches, source = _load(_api_key())
+    matches, source, crests = _load(_api_key())
     seasons = sorted(
         {match.season for match in matches if match.division == "A"}, reverse=True
     )
@@ -98,23 +98,29 @@ def main() -> None:
         fixtures,
         [_lambdas(fit, match.home, match.away) for match in fixtures],
     )
-    ranked = sorted(teams, key=lambda team: -fit.rating(team))
+    rating_rank = {
+        team: i + 1
+        for i, team in enumerate(sorted(teams, key=lambda team: -fit.rating(team)))
+    }
     rows = []
-    for position, team in enumerate(ranked, start=1):
+    for team in order:
         entry = probabilities[team]
-        rows.append(
+        row: dict[str, object] = {"#": table_position[team]}
+        if crests.get(team) is not None:
+            row["Escudo"] = crests[team]
+        row.update(
             {
-                "#": position,
                 "Time": team,
-                "Rating": fit.rating(team),
-                "Tabela": table_position[team],
                 "Pontos": stats[team]["points"],
+                "Rating": fit.rating(team),
+                "Rating #": rating_rank[team],
                 "Título %": 100 * entry["champion"],
                 "Libertadores %": 100 * entry["libertadores"],
                 "Sul-Americana %": 100 * entry["sul_americana"],
                 "Rebaixamento %": 100 * entry["relegation"],
             }
         )
+        rows.append(row)
     st.dataframe(
         rows,
         hide_index=True,
@@ -125,7 +131,8 @@ def main() -> None:
             "#": st.column_config.NumberColumn(width=48),
             "Time": st.column_config.TextColumn(pinned=True, width=200),
             "Rating": st.column_config.NumberColumn(format="%.2f", width=84),
-            "Tabela": st.column_config.NumberColumn(width=72),
+            "Escudo": st.column_config.ImageColumn(width=48),
+            "Rating #": st.column_config.NumberColumn(width=72),
             "Pontos": st.column_config.NumberColumn(width=76),
             "Título %": st.column_config.NumberColumn(format="%.1f", width=128),
             "Libertadores %": st.column_config.NumberColumn(format="%.1f", width=128),
@@ -140,7 +147,7 @@ def main() -> None:
         else "Snapshot BrazilianFootball/Data, CC BY 4.0."
     )
     st.caption(
-        "Ordenado por rating: saldo de gols esperado contra um time médio "
+        "Ordenado pela tabela. Rating: saldo de gols esperado contra um time médio "
         f"em campo neutro. Dados até {last_day.strftime('%d/%m/%Y')}. {credit}"
     )
 

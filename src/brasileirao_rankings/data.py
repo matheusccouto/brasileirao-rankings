@@ -146,8 +146,8 @@ def _api_team(name: str) -> str:
     return API_ALIASES.get(name, name)
 
 
-def fetch_api_season(api_key: str, season: int) -> list[Match]:
-    """Fetch one Série A season (results and fixtures) from football-data.org."""
+def fetch_api_season(api_key: str, season: int) -> tuple[list[Match], dict[str, str]]:
+    """Fetch one Série A season and team crest URLs from football-data.org."""
     request = urllib.request.Request(  # noqa: S310 fixed https API URL
         f"{API_URL}?season={season}",
         headers={"X-Auth-Token": api_key},
@@ -155,7 +155,12 @@ def fetch_api_season(api_key: str, season: int) -> list[Match]:
     with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310 fixed https API URL
         payload = json.load(response)
     matches = []
+    crests: dict[str, str] = {}
     for item in payload.get("matches", []):
+        for side in ("homeTeam", "awayTeam"):
+            crest = item[side].get("crest")
+            if crest:
+                crests[_api_team(item[side]["name"])] = crest
         full_time = item.get("score", {}).get("fullTime", {})
         matches.append(
             Match(
@@ -169,24 +174,27 @@ def fetch_api_season(api_key: str, season: int) -> list[Match]:
                 away_goals=full_time.get("away"),
             )
         )
-    return matches
+    return matches, crests
 
 
-def load_matches(api_key: str | None) -> tuple[list[Match], str]:
+def load_matches(
+    api_key: str | None,
+) -> tuple[list[Match], str, dict[str, str]]:
     """Snapshot matches, merged with the live season when a key is set.
 
-    Returns the matches and a short source label for the footer. Any API
-    failure falls back to the snapshot alone.
+    Returns the matches, a short source label for the footer, and team
+    crest URLs when the API provided them. Any API failure falls back to
+    the snapshot alone.
     """
     snapshot = load_snapshot()
     if api_key is None or api_key == "":
-        return snapshot, "snapshot"
+        return snapshot, "snapshot", {}
     latest = max(match.season for match in snapshot)
     for season in (latest + 1, latest):
         try:
-            api_matches = fetch_api_season(api_key, season)
+            api_matches, crests = fetch_api_season(api_key, season)
         except urllib.error.URLError, TimeoutError, ValueError, KeyError:
-            return snapshot, "snapshot"
+            return snapshot, "snapshot", {}
         played = [match for match in api_matches if match.played]
         snapshot_played = [
             match
@@ -199,5 +207,5 @@ def load_matches(api_key: str | None) -> tuple[list[Match], str]:
                 for match in snapshot
                 if not (match.season == season and match.division == "A")
             ]
-            return rest + api_matches, "football-data.org"
-    return snapshot, "snapshot"
+            return rest + api_matches, "football-data.org", crests
+    return snapshot, "snapshot", {}
