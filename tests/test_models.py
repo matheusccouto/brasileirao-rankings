@@ -117,5 +117,5 @@ def test_app_renders() -> None:
     """App renders title and table without exceptions."""
     at = AppTest.from_file(APP_PATH).run(timeout=60)
     assert not at.exception
-    assert at.title[0].value == "Ranking do Brasileirão"
+    assert at.header[0].value == "Ranking do Brasileirão"
     assert len(at.dataframe) == 1
