@@ -118,4 +118,4 @@ def test_app_renders() -> None:
     at = AppTest.from_file(APP_PATH).run(timeout=60)
     assert not at.exception
     assert at.header[0].value == "Ranking do Brasileirão"
-    assert len(at.dataframe) == 1
+    assert any("Flamengo" in m.value for m in at.markdown)
