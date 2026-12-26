@@ -1,0 +1,1 @@
+"""Brasileirão rankings package."""
