@@ -102,7 +102,9 @@ def test_simulation_zones() -> None:
     ]
     result = simulate(teams, stats, fixtures, [(1.4, 1.1)] * 10, simulations=2000)
     assert sum(entry["champion"] for entry in result.values()) == pytest.approx(1.0)
-    assert sum(entry["libertadores"] for entry in result.values()) == pytest.approx(6.0)
+    assert sum(
+        entry["position_probs"][0] for entry in result.values()
+    ) == pytest.approx(1.0)
     assert sum(entry["relegation"] for entry in result.values()) == pytest.approx(4.0)
 
 

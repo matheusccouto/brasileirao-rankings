@@ -80,13 +80,12 @@ secrets to merge live results and fixtures from the
 Without a key the app runs on the snapshot and shows its date. Raw API
 responses are never committed.
 
-Zone probabilities (champion, Libertadores, Sul-Americana, relegation)
-come from Monte Carlo simulation of the remaining fixtures. League
-Libertadores spots are six until 2025 and five from 2026, when the Copa
-do Brasil runner-up took the sixth. Pass-downs from cup and continental
-champions are modeled only for 2026, curated by hand; other seasons use
-the base league spots, and zone probabilities are not validated by the
-benchmark.
+End-of-season probabilities (title, relegation, and the full
+final-position distribution) come from Monte Carlo simulation of the
+remaining fixtures. No other competition is modeled: a Libertadores
+chance is a sum over final positions, and cup pass-downs are the
+reader's arithmetic, not the model's. Zone probabilities are not
+validated by the benchmark.
 
 ## Deploying to Streamlit Community Cloud
 

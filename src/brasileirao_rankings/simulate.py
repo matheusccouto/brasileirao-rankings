@@ -1,18 +1,21 @@
 """Monte Carlo simulation of the remaining fixtures."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 import numpy as np
 
 if TYPE_CHECKING:
     from brasileirao_rankings.data import Match
 
-SULA_SPOTS = 6
-SULA_MAX_POSITION = 16
-ZONES = {
-    "champion": (1, 1),
-    "relegation": (17, 20),
-}
+
+class SeasonProbabilities(TypedDict):
+    """Simulated end-of-season probabilities for one team."""
+
+    champion: float
+    relegation: float
+    position_probs: list[float]
+    expected_points: float
+    expected_position: float
 
 
 def simulate(
@@ -23,17 +26,12 @@ def simulate(
     *,
     simulations: int = 20000,
     seed: int = 0,
-    libertadores_fill: int = 6,
-    external_qualified: frozenset[str] = frozenset(),
-) -> dict[str, dict[str, float]]:
+) -> dict[str, SeasonProbabilities]:
     """Zone probabilities and expected points per team.
 
     Tiebreakers: points, wins, goal difference, goals for, then random.
-    Libertadores: external qualifiers (cup or continental champions)
-    plus the first ``libertadores_fill`` other teams in league order, so
-    a spot freed by an already-qualified team passes down the table.
-    Sul-Americana: the next six teams not in the Libertadores, down to
-    16th place.
+    Each entry also carries the full final-position distribution, so
+    any zone chance is a sum over positions, with no cup modeling.
     """
     index = {team: i for i, team in enumerate(teams)}
     count = len(teams)
@@ -79,35 +77,23 @@ def simulate(
         + wins * 1e7
         + (goal_diff + 200) * 1e4
         + goals_for * 10
-        + rng.random((simulations, count)) * 9
+        + rng.random((simulations, count)) * (9 if fixtures else 0)
     )
     order = np.argsort(-score, axis=1)
     positions = np.empty_like(order)
     rows = np.arange(simulations)[:, None]
     positions[rows, order] = np.arange(1, count + 1)[None, :]
-    external = np.array([team in external_qualified for team in teams])
-    in_order_external = external[order]
-    league_fill = (~in_order_external).cumsum(axis=1) <= libertadores_fill
-    libertadores_sorted = in_order_external | league_fill
-    sula_sorted = (
-        ((~libertadores_sorted).cumsum(axis=1) <= SULA_SPOTS)
-        & ~libertadores_sorted
-        & (np.arange(1, count + 1)[None, :] <= SULA_MAX_POSITION)
-    )
-    libertadores = np.empty_like(libertadores_sorted)
-    sul_americana = np.empty_like(sula_sorted)
-    libertadores[rows, order] = libertadores_sorted
-    sul_americana[rows, order] = sula_sorted
-    result: dict[str, dict[str, float]] = {}
+    result: dict[str, SeasonProbabilities] = {}
     for team in teams:
         column = positions[:, index[team]]
-        entry = {
-            zone: float(np.mean((column >= low) & (column <= high)))
-            for zone, (low, high) in ZONES.items()
+        entry: SeasonProbabilities = {
+            "champion": float(np.mean(column == 1)),
+            "relegation": float(np.mean(column >= count - 3)),
+            "position_probs": [
+                float(np.mean(column == position)) for position in range(1, count + 1)
+            ],
+            "expected_points": float(points[:, index[team]].mean()),
+            "expected_position": float(column.mean()),
         }
-        entry["libertadores"] = float(libertadores[:, index[team]].mean())
-        entry["sul_americana"] = float(sul_americana[:, index[team]].mean())
-        entry["expected_points"] = float(points[:, index[team]].mean())
-        entry["expected_position"] = float(column.mean())
         result[team] = entry
     return result

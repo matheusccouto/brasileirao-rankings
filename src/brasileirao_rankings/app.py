@@ -20,24 +20,10 @@ from brasileirao_rankings.simulate import simulate
 PENALTY = 2.0
 HALF_LIFE = 270.0
 SIM_MAP = {"gd_slope": 1.0856, "gd_intercept": -0.0776, "total_goals": 2.3205}
-# League Libertadores spots: six until 2025, five from 2026, when the
-# Copa do Brasil runner-up took the sixth. External qualifiers (Copa do
-# Brasil finalists, Brazilian continental champions) are curated per
-# season: (known from, teams, league spots left to fill). Fill is the
-# national quota plus continental extras minus distinct external teams.
-# 2026: Palmeiras won the Libertadores and the Copa do Brasil, Grêmio
-# was Copa runner-up, so six more spots fill by league order, eight
-# Brazilian teams in total. Seasons absent here use base league spots
-# only; cup pass-downs are not modeled there.
-EXTERNAL: dict[int, tuple[date, frozenset[str], int]] = {
-    2026: (date(2026, 11, 28), frozenset({"Palmeiras", "Grêmio"}), 6),
-}
-LAST_G6_SEASON = 2025
-
 STYLE = """
 <style>
 .ranking-wrap {overflow-x: auto;}
-table.ranking {width: 100%; min-width: 760px; border-collapse: collapse;
+table.ranking {width: 100%; min-width: 820px; border-collapse: collapse;
   font-size: 0.95rem;}
 table.ranking th {text-align: left; font-weight: 600; padding: 0.45rem 0.6rem;
   border: none; border-bottom: 2px solid rgba(128,128,128,0.35);}
@@ -45,6 +31,7 @@ table.ranking td {padding: 0.38rem 0.6rem; vertical-align: middle;
   border: none; border-bottom: 1px solid rgba(128,128,128,0.18);}
 table.ranking td.rank {width: 2.2rem; color: gray;}
 table.ranking .num {text-align: right;}
+table.ranking td.heat {width: 7rem;}
 table.ranking img {height: 22px; width: 22px; object-fit: contain;
   vertical-align: -6px; margin-right: 0.45rem;}
 @media (max-width: 640px) {
@@ -58,6 +45,27 @@ table.ranking img {height: 22px; width: 22px; object-fit: contain;
 
 def _pct(value: float) -> str:
     return f"{100 * value:.1f}".removesuffix(".0")
+
+
+def _distribution(probs: list[float]) -> str:
+    """Mini histogram of final-position probability, 1st left to 20th."""
+    peak = max(probs) or 1.0
+    bars = []
+    for i, prob in enumerate(probs):
+        height = 22 * prob / peak
+        bars.append(
+            f'<rect x="{i * 7}" y="{22 - height:.1f}" width="5" '
+            f'height="{height:.1f}"><title>{i + 1}º: {_pct(prob)}%</title></rect>'
+        )
+    return (
+        '<svg width="140" height="22" fill="#e67e22" aria-hidden="true">'
+        + "".join(bars)
+        + "</svg>"
+    )
+
+
+def _heat(prob: float) -> str:
+    return f' style="background: rgba(230,126,34,{0.75 * prob:.2f})"'
 
 
 @st.cache_data(ttl=3600)
@@ -135,18 +143,11 @@ def main() -> None:
     fixtures = [
         match for match in season_matches if not (match.played and match.day <= cutoff)
     ]
-    fill = 6 if season <= LAST_G6_SEASON else 5
-    external: frozenset[str] = frozenset()
-    curated = EXTERNAL.get(season)
-    if curated is not None and cutoff >= curated[0]:
-        external, fill = curated[1], curated[2]
     probabilities = simulate(
         teams,
         stats,
         fixtures,
         [_lambdas(fit, match.home, match.away) for match in fixtures],
-        libertadores_fill=fill,
-        external_qualified=external,
     )
     rating_rank = {
         team: i + 1
@@ -160,28 +161,27 @@ def main() -> None:
         entry = probabilities[team]
         crest = CRESTS.get(team)
         image = f'<img src="{crest}" alt="">' if crest is not None else ""
+        champion = entry["champion"]
+        relegation = entry["relegation"]
         rows.append(
             "<tr>"
             f'<td class="rank">{table_position[team]}</td>'
             f"<td>{image}{html.escape(team)}</td>"
             f'<td class="num">{stats[team]["points"]}</td>'
             f'<td class="num">{fit.rating(team):.2f}</td>'
-            f'<td class="num">{_pct(entry["champion"])}</td>'
-            f'<td class="num">{_pct(entry["libertadores"])}</td>'
-            f'<td class="num">{_pct(entry["sul_americana"])}</td>'
-            f'<td class="num">{_pct(entry["relegation"])}</td>'
+            f'<td class="num">{entry["expected_points"]:.0f}</td>'
+            f"<td>{_distribution(entry['position_probs'])}</td>"
+            f'<td class="num heat"{_heat(champion)}>{_pct(champion)}</td>'
+            f'<td class="num heat"{_heat(relegation)}>{_pct(relegation)}</td>'
             "</tr>"
         )
-    heads = "".join(
-        f'<th class="num">{name}</th>'
-        for name in (
-            "Pontos",
-            "Rating",
-            "Título %",
-            "Libertadores %",
-            "Sul-Americana %",
-            "Rebaixamento %",
+    heads = (
+        "".join(
+            f'<th class="num">{name}</th>'
+            for name in ("Pontos", "Rating", "Pts. proj.")
         )
+        + "<th>Toda posição</th>"
+        + '<th class="num">Título %</th><th class="num">Rebaixamento %</th>'
     )
     st.markdown(STYLE, unsafe_allow_html=True)
     st.markdown(
