@@ -21,14 +21,18 @@ PENALTY = 2.0
 HALF_LIFE = 270.0
 SIM_MAP = {"gd_slope": 1.0856, "gd_intercept": -0.0776, "total_goals": 2.3205}
 # League Libertadores spots: six until 2025, five from 2026, when the
-# Copa do Brasil runner-up took the sixth. External qualifiers are
-# curated only for 2026: Palmeiras won the Libertadores and the Copa do
-# Brasil, Grêmio was Copa runner-up, so six more spots fill by league
-# order (eight Brazilian teams in total). Other seasons use the base
-# league spots only; cup pass-downs are not modeled there.
-EXTERNAL_2026 = (date(2026, 11, 28), frozenset({"Palmeiras", "Grêmio"}), 6)
+# Copa do Brasil runner-up took the sixth. External qualifiers (Copa do
+# Brasil finalists, Brazilian continental champions) are curated per
+# season: (known from, teams, league spots left to fill). Fill is the
+# national quota plus continental extras minus distinct external teams.
+# 2026: Palmeiras won the Libertadores and the Copa do Brasil, Grêmio
+# was Copa runner-up, so six more spots fill by league order, eight
+# Brazilian teams in total. Seasons absent here use base league spots
+# only; cup pass-downs are not modeled there.
+EXTERNAL: dict[int, tuple[date, frozenset[str], int]] = {
+    2026: (date(2026, 11, 28), frozenset({"Palmeiras", "Grêmio"}), 6),
+}
 LAST_G6_SEASON = 2025
-CURATED_SEASON = 2026
 
 STYLE = """
 <style>
@@ -133,8 +137,9 @@ def main() -> None:
     ]
     fill = 6 if season <= LAST_G6_SEASON else 5
     external: frozenset[str] = frozenset()
-    if season == CURATED_SEASON and cutoff >= EXTERNAL_2026[0]:
-        external, fill = EXTERNAL_2026[1], EXTERNAL_2026[2]
+    curated = EXTERNAL.get(season)
+    if curated is not None and cutoff >= curated[0]:
+        external, fill = curated[1], curated[2]
     probabilities = simulate(
         teams,
         stats,
