@@ -58,14 +58,14 @@ def _distribution(probs: list[float]) -> str:
             f'height="{height:.1f}"><title>{i + 1}º: {_pct(prob)}%</title></rect>'
         )
     return (
-        '<svg width="180" height="22" fill="#e67e22" aria-hidden="true">'
+        '<svg width="180" height="22" fill="#ff4b4b" aria-hidden="true">'
         + "".join(bars)
         + "</svg>"
     )
 
 
 def _heat(prob: float) -> str:
-    return f' style="background: rgba(230,126,34,{0.75 * prob:.2f})"'
+    return f' style="background: rgba(255,75,75,{0.55 * prob:.2f})"'
 
 
 @st.cache_data(ttl=3600)
