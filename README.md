@@ -81,9 +81,12 @@ Without a key the app runs on the snapshot and shows its date. Raw API
 responses are never committed.
 
 Zone probabilities (champion, Libertadores, Sul-Americana, relegation)
-come from Monte Carlo simulation of the remaining fixtures. Cup-winner
-spots are ignored, so the Libertadores and Sul-Americana bands shift in
-reality, and zone probabilities are not validated by the benchmark.
+come from Monte Carlo simulation of the remaining fixtures. League
+Libertadores spots are six until 2025 and five from 2026, when the Copa
+do Brasil runner-up took the sixth. Pass-downs from cup and continental
+champions are modeled only for 2026, curated by hand; other seasons use
+the base league spots, and zone probabilities are not validated by the
+benchmark.
 
 ## Deploying to Streamlit Community Cloud
 

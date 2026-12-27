@@ -7,10 +7,10 @@ import numpy as np
 if TYPE_CHECKING:
     from brasileirao_rankings.data import Match
 
+SULA_SPOTS = 6
+SULA_MAX_POSITION = 16
 ZONES = {
     "champion": (1, 1),
-    "libertadores": (1, 6),
-    "sul_americana": (7, 12),
     "relegation": (17, 20),
 }
 
@@ -23,10 +23,17 @@ def simulate(
     *,
     simulations: int = 20000,
     seed: int = 0,
+    libertadores_fill: int = 6,
+    external_qualified: frozenset[str] = frozenset(),
 ) -> dict[str, dict[str, float]]:
     """Zone probabilities and expected points per team.
 
     Tiebreakers: points, wins, goal difference, goals for, then random.
+    Libertadores: external qualifiers (cup or continental champions)
+    plus the first ``libertadores_fill`` other teams in league order, so
+    a spot freed by an already-qualified team passes down the table.
+    Sul-Americana: the next six teams not in the Libertadores, down to
+    16th place.
     """
     index = {team: i for i, team in enumerate(teams)}
     count = len(teams)
@@ -78,6 +85,19 @@ def simulate(
     positions = np.empty_like(order)
     rows = np.arange(simulations)[:, None]
     positions[rows, order] = np.arange(1, count + 1)[None, :]
+    external = np.array([team in external_qualified for team in teams])
+    in_order_external = external[order]
+    league_fill = (~in_order_external).cumsum(axis=1) <= libertadores_fill
+    libertadores_sorted = in_order_external | league_fill
+    sula_sorted = (
+        ((~libertadores_sorted).cumsum(axis=1) <= SULA_SPOTS)
+        & ~libertadores_sorted
+        & (np.arange(1, count + 1)[None, :] <= SULA_MAX_POSITION)
+    )
+    libertadores = np.empty_like(libertadores_sorted)
+    sul_americana = np.empty_like(sula_sorted)
+    libertadores[rows, order] = libertadores_sorted
+    sul_americana[rows, order] = sula_sorted
     result: dict[str, dict[str, float]] = {}
     for team in teams:
         column = positions[:, index[team]]
@@ -85,6 +105,8 @@ def simulate(
             zone: float(np.mean((column >= low) & (column <= high)))
             for zone, (low, high) in ZONES.items()
         }
+        entry["libertadores"] = float(libertadores[:, index[team]].mean())
+        entry["sul_americana"] = float(sul_americana[:, index[team]].mean())
         entry["expected_points"] = float(points[:, index[team]].mean())
         entry["expected_position"] = float(column.mean())
         result[team] = entry
