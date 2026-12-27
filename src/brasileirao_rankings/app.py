@@ -146,7 +146,6 @@ def main() -> None:
             f"<td>{image}{html.escape(team)}</td>"
             f'<td class="num">{stats[team]["points"]}</td>'
             f'<td class="num">{fit.rating(team):.2f}</td>'
-            f'<td class="num">{rating_rank[team]}</td>'
             f'<td class="num">{_pct(entry["champion"])}</td>'
             f'<td class="num">{_pct(entry["libertadores"])}</td>'
             f'<td class="num">{_pct(entry["sul_americana"])}</td>'
@@ -158,7 +157,6 @@ def main() -> None:
         for name in (
             "Pontos",
             "Rating",
-            "Rating #",
             "Título %",
             "Libertadores %",
             "Sul-Americana %",
