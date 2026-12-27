@@ -23,7 +23,7 @@ SIM_MAP = {"gd_slope": 1.0856, "gd_intercept": -0.0776, "total_goals": 2.3205}
 STYLE = """
 <style>
 .ranking-wrap {overflow-x: auto;}
-table.ranking {width: 100%; min-width: 820px; border-collapse: collapse;
+table.ranking {width: 100%; min-width: 760px; border-collapse: collapse;
   font-size: 0.95rem;}
 table.ranking th {text-align: left; font-weight: 600; padding: 0.45rem 0.6rem;
   border: none; border-bottom: 2px solid rgba(128,128,128,0.35);}
@@ -54,11 +54,11 @@ def _distribution(probs: list[float]) -> str:
     for i, prob in enumerate(probs):
         height = 22 * prob / peak
         bars.append(
-            f'<rect x="{i * 7}" y="{22 - height:.1f}" width="5" '
+            f'<rect x="{i * 9}" y="{22 - height:.1f}" width="7" '
             f'height="{height:.1f}"><title>{i + 1}º: {_pct(prob)}%</title></rect>'
         )
     return (
-        '<svg width="140" height="22" fill="#e67e22" aria-hidden="true">'
+        '<svg width="180" height="22" fill="#e67e22" aria-hidden="true">'
         + "".join(bars)
         + "</svg>"
     )
@@ -169,17 +169,13 @@ def main() -> None:
             f"<td>{image}{html.escape(team)}</td>"
             f'<td class="num">{stats[team]["points"]}</td>'
             f'<td class="num">{fit.rating(team):.2f}</td>'
-            f'<td class="num">{entry["expected_points"]:.0f}</td>'
             f"<td>{_distribution(entry['position_probs'])}</td>"
             f'<td class="num heat"{_heat(champion)}>{_pct(champion)}</td>'
             f'<td class="num heat"{_heat(relegation)}>{_pct(relegation)}</td>'
             "</tr>"
         )
     heads = (
-        "".join(
-            f'<th class="num">{name}</th>'
-            for name in ("Pontos", "Rating", "Pts. proj.")
-        )
+        "".join(f'<th class="num">{name}</th>' for name in ("Pontos", "Rating"))
         + "<th>Toda posição</th>"
         + '<th class="num">Título %</th><th class="num">Rebaixamento %</th>'
     )
