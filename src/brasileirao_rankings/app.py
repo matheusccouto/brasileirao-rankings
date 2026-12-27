@@ -94,7 +94,7 @@ def main() -> None:
         "Rodada", 0, max(last_round, 1), last_round, help="0 = pré-temporada"
     )
     sort_by = right.segmented_control(
-        "Ordenar por", ["Tabela", "Rating"], default="Tabela"
+        "Ordenar por", ["Pontos", "Rating"], default="Pontos"
     )
     if round_number == 0:
         cutoff = min(match.day for match in season_matches)
