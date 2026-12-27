@@ -5,7 +5,7 @@ a rating. See BENCHMARK.md for the protocol these were compared under.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -24,30 +24,47 @@ STEP_TOL = 1e-8
 
 
 @dataclass
-class Fit:
-    """Fitted model: ratings for every team it has seen."""
+class RatingFit:
+    """Team ratings plus home advantage, in rating units."""
 
-    kind: str
     ratings: dict[str, float]
     home_advantage: float
-    attack: dict[str, float] = field(default_factory=dict)
-    defense: dict[str, float] = field(default_factory=dict)
-    mu: float = 0.0
-    rho: float = 0.0
+    default: float = 0.0
 
     def rating(self, team: str) -> float:
-        """Rating of a team, average (0 or 1500) if unseen."""
-        default = ELO_START if self.kind == "elo" else 0.0
-        return self.ratings.get(team, default)
+        """Rating of a team, the average if unseen."""
+        return self.ratings.get(team, self.default)
 
     def diff(self, home: str, away: str) -> float:
         """Rating difference including home advantage."""
         return self.rating(home) - self.rating(away) + self.home_advantage
 
-    def expected_goals(self, home: str, away: str) -> tuple[float, float] | None:
-        """Poisson lambdas, or None for rating-only models."""
-        if self.kind not in ("poisson", "dixon_coles"):
-            return None
+
+@dataclass
+class PoissonFit:
+    """Attack/defense ratings; rating is attack plus defense."""
+
+    attack: dict[str, float]
+    defense: dict[str, float]
+    mu: float
+    home_advantage: float
+    rho: float = 0.0
+
+    @property
+    def ratings(self) -> dict[str, float]:
+        """Combined rating per team."""
+        return {team: self.attack[team] + self.defense[team] for team in self.attack}
+
+    def rating(self, team: str) -> float:
+        """Rating of a team, average (0) if unseen."""
+        return self.attack.get(team, 0.0) + self.defense.get(team, 0.0)
+
+    def diff(self, home: str, away: str) -> float:
+        """Rating difference including home advantage."""
+        return self.rating(home) - self.rating(away) + self.home_advantage
+
+    def expected_goals(self, home: str, away: str) -> tuple[float, float]:
+        """Poisson lambdas for a match."""
         lam_home = math.exp(
             self.mu
             + self.home_advantage
@@ -59,26 +76,51 @@ class Fit:
         )
         return lam_home, lam_away
 
-    def probs(self, home: str, away: str) -> np.ndarray | None:
-        """1X2 probabilities for Poisson-family models."""
-        lambdas = self.expected_goals(home, away)
-        if lambdas is None:
-            return None
-        return poisson_probs(lambdas[0], lambdas[1], self.rho)
+    def probs(self, home: str, away: str) -> np.ndarray:
+        """1X2 probabilities, with Dixon-Coles correction when rho set."""
+        lam_home, lam_away = self.expected_goals(home, away)
+        return poisson_probs(lam_home, lam_away, self.rho)
 
 
 def _weights(matches: list[Match], cutoff: date, half_life: float | None) -> np.ndarray:
     if half_life is None:
         return np.ones(len(matches))
     ages = np.array([(cutoff - match.day).days for match in matches], dtype=float)
-    return np.power(0.5, np.maximum(ages, 0.0) / half_life)
+    return np.power(0.5, ages / half_life)
 
 
 def _teams(matches: list[Match]) -> list[str]:
     return sorted({match.home for match in matches} | {match.away for match in matches})
 
 
-def fit_elo(matches: list[Match], k_factor: float, regression: float) -> Fit:
+def _hessian(idx: np.ndarray, val: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """X^T diag(weights) X for sparse design rows (idx, val)."""
+    size = int(idx.max()) + 1
+    columns = idx.shape[1]
+    hessian = np.zeros((size, size))
+    for a in range(columns):
+        for b in range(a, columns):
+            flat = np.bincount(
+                idx[:, a] * size + idx[:, b],
+                weights=weights * val[:, a] * val[:, b],
+                minlength=size * size,
+            ).reshape(size, size)
+            hessian += flat
+            if a != b:
+                hessian += flat.T
+    return hessian
+
+
+def _gradient(idx: np.ndarray, val: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """X^T weights for sparse design rows (idx, val)."""
+    return np.bincount(
+        idx.ravel(),
+        weights=(val * weights[:, None]).ravel(),
+        minlength=int(idx.max()) + 1,
+    )
+
+
+def fit_elo(matches: list[Match], k_factor: float, regression: float) -> RatingFit:
     """Sequential Elo with margin multiplier and season regression."""
     ratings: dict[str, float] = {}
     season: int | None = None
@@ -94,7 +136,7 @@ def fit_elo(matches: list[Match], k_factor: float, regression: float) -> Fit:
         expected = 1.0 / (
             1.0 + 10.0 ** (-(home_rating - away_rating + ELO_HOME) / 400.0)
         )
-        margin = (match.home_goals or 0) - (match.away_goals or 0)
+        margin = match.goals[0] - match.goals[1]
         score = 1.0 if margin > 0 else 0.5 if margin == 0 else 0.0
         if abs(margin) <= 1:
             multiplier = 1.0
@@ -105,7 +147,7 @@ def fit_elo(matches: list[Match], k_factor: float, regression: float) -> Fit:
         delta = k_factor * multiplier * (score - expected)
         ratings[match.home] = home_rating + delta
         ratings[match.away] = away_rating - delta
-    return Fit(kind="elo", ratings=ratings, home_advantage=ELO_HOME)
+    return RatingFit(ratings, ELO_HOME, default=ELO_START)
 
 
 def fit_ridge_gd(
@@ -114,7 +156,7 @@ def fit_ridge_gd(
     half_life: float | None,
     cutoff: date,
     prior: dict[str, float] | None = None,
-) -> Fit:
+) -> RatingFit:
     """Ridge regression of goal difference on team ratings (the graph)."""
     played = [match for match in matches if match.played]
     teams = _teams(played)
@@ -126,24 +168,10 @@ def fit_ridge_gd(
     for row, match in enumerate(played):
         idx[row] = (0, 1, index[match.home], index[match.away])
         val[row] = (1.0, 1.0 if match.division == "B" else 0.0, 1.0, -1.0)
-        target[row] = (match.home_goals or 0) - (match.away_goals or 0)
+        target[row] = match.goals[0] - match.goals[1]
     size = len(teams) + 2
-    hessian = np.zeros((size, size))
-    for a in range(4):
-        for b in range(a, 4):
-            flat = np.bincount(
-                idx[:, a] * size + idx[:, b],
-                weights=weights * val[:, a] * val[:, b],
-                minlength=size * size,
-            ).reshape(size, size)
-            hessian += flat
-            if a != b:
-                hessian += flat.T
-    gradient = np.bincount(
-        idx.ravel(),
-        weights=(val * (weights * target)[:, None]).ravel(),
-        minlength=size,
-    )
+    hessian = _hessian(idx, val, weights)
+    gradient = _gradient(idx, val, weights * target)
     pen = np.full(size, penalty * weights.sum() / 380.0)
     pen[:2] = 1e-6
     center = np.zeros(size)
@@ -153,7 +181,7 @@ def fit_ridge_gd(
                 center[index[team]] = value
     theta = np.linalg.solve(hessian + np.diag(pen), gradient + pen * center)
     ratings = {team: float(theta[index[team]]) for team in teams}
-    return Fit(kind="ridge_gd", ratings=ratings, home_advantage=float(theta[0]))
+    return RatingFit(ratings, float(theta[0]))
 
 
 def _poisson_design(
@@ -172,10 +200,10 @@ def _poisson_design(
         home_row, away_row = 2 * row, 2 * row + 1
         idx[home_row] = (0, 1, 2, 3 + index[match.home], 3 + count + index[match.away])
         val[home_row] = (1.0, 1.0, is_b, 1.0, -1.0)
-        goals[home_row] = match.home_goals or 0
+        goals[home_row] = match.goals[0]
         idx[away_row] = (0, 1, 2, 3 + index[match.away], 3 + count + index[match.home])
         val[away_row] = (1.0, 0.0, is_b, 1.0, -1.0)
-        goals[away_row] = match.away_goals or 0
+        goals[away_row] = match.goals[1]
         weights[home_row] = weights[away_row] = weights_match[row]
     return idx, val, goals, weights
 
@@ -183,7 +211,7 @@ def _poisson_design(
 def _poisson_center(
     teams: list[str],
     prior: tuple[dict[str, float], dict[str, float]] | None,
-    init: Fit | None,
+    init: PoissonFit | None,
     mean_goals: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Penalty center and starting point for the Newton iterations."""
@@ -219,8 +247,8 @@ def fit_poisson(
     prior: tuple[dict[str, float], dict[str, float]] | None = None,
     *,
     dixon_coles: bool = False,
-    init: Fit | None = None,
-) -> Fit:
+    init: PoissonFit | None = None,
+) -> PoissonFit:
     """Poisson attack/defense ridge, Newton iterations on sparse rows."""
     played = [match for match in matches if match.played]
     teams = _teams(played)
@@ -235,40 +263,16 @@ def fit_poisson(
     for _ in range(50):
         linear = (val * theta[idx]).sum(axis=1)
         lam = np.exp(np.clip(linear, -3.0, 2.5))
-        residual = weights * (goals - lam)
-        gradient = np.bincount(
-            idx.ravel(),
-            weights=(val * residual[:, None]).ravel(),
-            minlength=size,
-        )
+        gradient = _gradient(idx, val, weights * (goals - lam))
         gradient -= pen * (theta - center)
         if np.max(np.abs(gradient)) < GRADIENT_TOL:
             break
-        hessian = np.zeros((size, size))
-        weighted = weights * lam
-        for a in range(5):
-            for b in range(a, 5):
-                flat = np.bincount(
-                    idx[:, a] * size + idx[:, b],
-                    weights=weighted * val[:, a] * val[:, b],
-                    minlength=size * size,
-                ).reshape(size, size)
-                hessian += flat
-                if a != b:
-                    hessian += flat.T
+        hessian = _hessian(idx, val, weights * lam)
         step = np.linalg.solve(hessian + np.diag(pen), gradient)
         theta += np.clip(step, -1.0, 1.0)
     attack = {team: float(theta[3 + index[team]]) for team in teams}
     defense = {team: float(theta[3 + count + index[team]]) for team in teams}
-    ratings = {team: attack[team] + defense[team] for team in teams}
-    fit = Fit(
-        kind="dixon_coles" if dixon_coles else "poisson",
-        ratings=ratings,
-        home_advantage=float(theta[1]),
-        attack=attack,
-        defense=defense,
-        mu=float(theta[0]),
-    )
+    fit = PoissonFit(attack, defense, float(theta[0]), float(theta[1]))
     if dixon_coles:
         fit.rho = _fit_rho(fit, played, weights_match)
     return fit
@@ -288,20 +292,18 @@ def _tau(
     return 1.0
 
 
-def _fit_rho(fit: Fit, matches: list[Match], weights: np.ndarray) -> float:
+def _fit_rho(fit: PoissonFit, matches: list[Match], weights: np.ndarray) -> float:
     low = [
         (match, weight)
         for match, weight in zip(matches, weights, strict=True)
-        if (match.home_goals or 0) <= 1 and (match.away_goals or 0) <= 1
+        if match.goals[0] <= 1 and match.goals[1] <= 1
     ]
-    if not low:
-        return 0.0
-    home_goals = np.array([match.home_goals or 0 for match, _ in low])
-    away_goals = np.array([match.away_goals or 0 for match, _ in low])
+    home_goals = np.array([match.goals[0] for match, _ in low])
+    away_goals = np.array([match.goals[1] for match, _ in low])
     low_weights = np.array([weight for _, weight in low])
     pairs = [fit.expected_goals(match.home, match.away) for match, _ in low]
-    lam_home = np.array([pair[0] if pair else 1.0 for pair in pairs])
-    lam_away = np.array([pair[1] if pair else 1.0 for pair in pairs])
+    lam_home = np.array([pair[0] for pair in pairs])
+    lam_away = np.array([pair[1] for pair in pairs])
     best_rho, best_value = 0.0, -math.inf
     for rho in np.arange(-0.2, 0.2001, 0.01):
         tau = np.ones(len(low))
@@ -343,14 +345,22 @@ def poisson_probs(lam_home: float, lam_away: float, rho: float = 0.0) -> np.ndar
     )
 
 
+def _prior_window(matches: list[Match], season: int) -> tuple[list[Match], date] | None:
+    """Two seasons before `season` and its first day, if any history."""
+    window = [m for m in matches if season - 2 <= m.season < season]
+    if not window:
+        return None
+    return window, min(m.day for m in matches if m.season == season)
+
+
 def prior_center_ridge(
     matches: list[Match], season: int, penalty: float, half_life: float | None
 ) -> dict[str, float]:
     """Shrunk ratings fit on the two seasons before `season`."""
-    window = [m for m in matches if season - 2 <= m.season < season]
-    if not window:
+    prior = _prior_window(matches, season)
+    if prior is None:
         return {}
-    cutoff = min(m.day for m in matches if m.season == season)
+    window, cutoff = prior
     fit = fit_ridge_gd(window, penalty, half_life, cutoff)
     return {team: PRIOR_SHRINK * value for team, value in fit.ratings.items()}
 
@@ -359,10 +369,10 @@ def prior_center_poisson(
     matches: list[Match], season: int, penalty: float, half_life: float | None
 ) -> tuple[dict[str, float], dict[str, float]]:
     """Shrunk attack/defense fit on the two seasons before `season`."""
-    window = [m for m in matches if season - 2 <= m.season < season]
-    if not window:
+    prior = _prior_window(matches, season)
+    if prior is None:
         return {}, {}
-    cutoff = min(m.day for m in matches if m.season == season)
+    window, cutoff = prior
     fit = fit_poisson(window, penalty, half_life, cutoff)
     attack = {team: PRIOR_SHRINK * value for team, value in fit.attack.items()}
     defense = {team: PRIOR_SHRINK * value for team, value in fit.defense.items()}
@@ -373,7 +383,7 @@ def table_ppgs(matches: list[Match], season: int) -> dict[str, float]:
     """Points per game per team: current season, else previous season.
 
     Previous-season Série B points per game get a 0.6 discount. Teams
-    with no history get the league-average 1.35.
+    with no history are absent; the caller supplies the league average.
     """
     current: dict[str, list[int]] = {}
     previous: dict[str, list[int]] = {}
@@ -383,8 +393,8 @@ def table_ppgs(matches: list[Match], season: int) -> dict[str, float]:
             continue
         target = current if match.season == season else previous
         for team, scored, conceded in (
-            (match.home, match.home_goals or 0, match.away_goals or 0),
-            (match.away, match.away_goals or 0, match.home_goals or 0),
+            (match.home, match.goals[0], match.goals[1]),
+            (match.away, match.goals[1], match.goals[0]),
         ):
             entry = target.setdefault(team, [0, 0])
             entry[0] += 3 if scored > conceded else 1 if scored == conceded else 0
@@ -399,7 +409,7 @@ def table_ppgs(matches: list[Match], season: int) -> dict[str, float]:
         else:
             points, played = previous[team]
             value = points / played
-            if previous_division.get(team) == "B":
+            if previous_division[team] == "B":
                 value -= 0.6
             result[team] = value
     return result

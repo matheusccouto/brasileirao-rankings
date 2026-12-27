@@ -1,57 +1,39 @@
 """Monte Carlo simulation of the remaining fixtures."""
 
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
 if TYPE_CHECKING:
-    from brasileirao_rankings.data import Match
-
-
-class SeasonProbabilities(TypedDict):
-    """Simulated end-of-season probabilities for one team."""
-
-    champion: float
-    relegation: float
-    position_probs: list[float]
-    expected_points: float
-    expected_position: float
+    from brasileirao_rankings.data import Match, TableStats
 
 
 def simulate(
     teams: list[str],
-    stats: dict[str, dict[str, int]],
+    stats: dict[str, TableStats],
     fixtures: list[Match],
     lambdas: list[tuple[float, float]],
     *,
     simulations: int = 20000,
     seed: int = 0,
-) -> dict[str, SeasonProbabilities]:
-    """Zone probabilities and expected points per team.
+) -> dict[str, list[float]]:
+    """Final-position probability distribution per team.
 
     Tiebreakers: points, wins, goal difference, goals for, then random.
-    Each entry also carries the full final-position distribution, so
-    any zone chance is a sum over positions, with no cup modeling.
+    Any zone chance is a sum over positions; no cup is modeled.
     """
     index = {team: i for i, team in enumerate(teams)}
     count = len(teams)
     rng = np.random.default_rng(seed)
-    points = np.tile(
-        np.array([stats[team]["points"] for team in teams], dtype=float),
-        (simulations, 1),
-    )
-    wins = np.tile(
-        np.array([stats[team]["wins"] for team in teams], dtype=float),
-        (simulations, 1),
-    )
-    goals_for = np.tile(
-        np.array([stats[team]["gf"] for team in teams], dtype=float),
-        (simulations, 1),
-    )
-    goals_against = np.tile(
-        np.array([stats[team]["ga"] for team in teams], dtype=float),
-        (simulations, 1),
-    )
+
+    def tiled(key: Literal["points", "wins", "gf", "ga"]) -> np.ndarray:
+        return np.tile(
+            np.array([stats[team][key] for team in teams], dtype=float),
+            (simulations, 1),
+        )
+
+    points, wins = tiled("points"), tiled("wins")
+    goals_for, goals_against = tiled("gf"), tiled("ga")
     if fixtures:
         lam_home = np.array([pair[0] for pair in lambdas])
         lam_away = np.array([pair[1] for pair in lambdas])
@@ -71,6 +53,8 @@ def simulate(
         wins += home_win @ home_indicator + away_win @ away_indicator
         goals_for += home_goals @ home_indicator + away_goals @ away_indicator
         goals_against += away_goals @ home_indicator + home_goals @ away_indicator
+    # Lexicographic tiebreakers packed into one score; the random
+    # term below 9 only breaks exact ties, and only mid-season.
     goal_diff = goals_for - goals_against
     score = (
         points * 1e9
@@ -83,17 +67,10 @@ def simulate(
     positions = np.empty_like(order)
     rows = np.arange(simulations)[:, None]
     positions[rows, order] = np.arange(1, count + 1)[None, :]
-    result: dict[str, SeasonProbabilities] = {}
-    for team in teams:
-        column = positions[:, index[team]]
-        entry: SeasonProbabilities = {
-            "champion": float(np.mean(column == 1)),
-            "relegation": float(np.mean(column >= count - 3)),
-            "position_probs": [
-                float(np.mean(column == position)) for position in range(1, count + 1)
-            ],
-            "expected_points": float(points[:, index[team]].mean()),
-            "expected_position": float(column.mean()),
-        }
-        result[team] = entry
-    return result
+    return {
+        team: [
+            float(np.mean(positions[:, index[team]] == position))
+            for position in range(1, count + 1)
+        ]
+        for team in teams
+    }

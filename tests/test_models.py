@@ -8,7 +8,13 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from brasileirao_rankings import models
-from brasileirao_rankings.data import Match, load_snapshot, season_teams, table_stats
+from brasileirao_rankings.data import (
+    Match,
+    TableStats,
+    load_snapshot,
+    season_teams,
+    table_stats,
+)
 from brasileirao_rankings.simulate import simulate
 
 APP_PATH = (
@@ -93,25 +99,24 @@ def test_ordered_logit_mapping() -> None:
 def test_simulation_zones() -> None:
     """Zone probabilities sum to the number of spots."""
     teams = [f"Team {i}" for i in range(20)]
-    stats = {
-        team: {"points": 0, "wins": 0, "gf": 0, "ga": 0, "played": 0} for team in teams
-    }
+    empty: TableStats = {"points": 0, "wins": 0, "gf": 0, "ga": 0}
+    stats = dict.fromkeys(teams, empty)
     fixtures = [
         Match(date(2026, 5, 1), 2026, "A", 1, teams[i], teams[19 - i], None, None)
         for i in range(10)
     ]
     result = simulate(teams, stats, fixtures, [(1.4, 1.1)] * 10, simulations=2000)
-    assert sum(entry["champion"] for entry in result.values()) == pytest.approx(1.0)
-    assert sum(
-        entry["position_probs"][0] for entry in result.values()
-    ) == pytest.approx(1.0)
-    assert sum(entry["relegation"] for entry in result.values()) == pytest.approx(4.0)
+    assert sum(probs[0] for probs in result.values()) == pytest.approx(1.0)
+    assert sum(sum(probs[-4:]) for probs in result.values()) == pytest.approx(4.0)
+    for probs in result.values():
+        assert sum(probs) == pytest.approx(1.0)
 
 
 def test_table_stats() -> None:
     """Table numbers from played matches."""
     matches = synthetic_matches()
-    stats = table_stats(matches, 2025, ["Strong", "Weak"])
+    season = [m for m in matches if m.season == 2025]
+    stats = table_stats(season, ["Strong", "Mid A", "Mid B", "Weak"])
     assert stats["Strong"]["points"] > stats["Weak"]["points"]
 
 

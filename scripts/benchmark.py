@@ -96,7 +96,7 @@ class _Caches:
 
     ridge_prior: dict[int, dict[str, float]]
     poisson_prior: dict[int, tuple[dict[str, float], dict[str, float]]]
-    warm_start: models.Fit | None = None
+    warm_start: models.PoissonFit | None = None
 
 
 @dataclass(frozen=True)
@@ -113,7 +113,9 @@ def _fit_at_cutoff(
     variant: Variant,
     cutoff: _Cutoff,
     caches: _Caches,
-) -> tuple[models.Fit | None, dict[str, float], np.ndarray | None]:
+) -> tuple[
+    models.RatingFit | models.PoissonFit | None, dict[str, float], np.ndarray | None
+]:
     """Fit one variant at one cutoff; returns fit, table PPGs, base rates."""
     train, season, day = cutoff.train, cutoff.season, cutoff.day
     if variant.family == "base_rates":
@@ -192,10 +194,8 @@ def generate(
                 records["season"].append(season)
                 records["round"].append(round_number)
                 records["outcome"].append(match.outcome)
-                records["gd"].append((match.home_goals or 0) - (match.away_goals or 0))
-                records["total_goals"].append(
-                    (match.home_goals or 0) + (match.away_goals or 0)
-                )
+                records["gd"].append(match.goals[0] - match.goals[1])
+                records["total_goals"].append(match.goals[0] + match.goals[1])
                 records["promoted"].append(
                     match.home in promoted or match.away in promoted
                 )
@@ -206,7 +206,7 @@ def generate(
                     diff = ppgs.get(match.home, 1.35) - ppgs.get(match.away, 1.35)
                     records["diff"].append(diff)
                     records["probs"].append(np.zeros(3))
-                elif fit is not None and variant.family in ("poisson", "dixon_coles"):
+                elif isinstance(fit, models.PoissonFit):
                     records["diff"].append(fit.diff(match.home, match.away))
                     records["probs"].append(fit.probs(match.home, match.away))
                 elif fit is not None:
@@ -351,7 +351,6 @@ def run_dev(matches: list[Match], *, rescore_only: bool = False) -> None:
     eligible = [v for v in candidates if dev_log_loss[v.name] <= best + 0.002]
     selected = min(eligible, key=lambda v: v.simplicity())
     print("selected", selected.name, "best dev log loss", round(best, 4))
-    RESULTS.mkdir(exist_ok=True)
     (RESULTS / "dev.json").write_text(json.dumps(results, indent=2))
     selection = {"variant": asdict(selected), "dev_log_loss": results[selected.name]}
     if selected.family not in ("poisson", "dixon_coles"):

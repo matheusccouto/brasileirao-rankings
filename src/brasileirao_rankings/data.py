@@ -7,15 +7,14 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import TypedDict
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SNAPSHOT = ROOT / "data" / "matches.csv"
 API_URL = "https://api.football-data.org/v4/competitions/BSA/matches"
 
 API_ALIASES = {
-    "Athletico Paranaense": "Athletico Paranaense",
     "Atlético Goianiense": "Atlético-GO",
-    "Atlético Mineiro": "Atlético Mineiro",
     "Botafogo FR": "Botafogo",
     "CR Vasco da Gama": "Vasco",
     "EC Bahia": "Bahia",
@@ -54,21 +53,27 @@ class Match:
         return self.home_goals is not None and self.away_goals is not None
 
     @property
+    def goals(self) -> tuple[int, int]:
+        """(home, away) goals. Played matches only."""
+        if self.home_goals is None or self.away_goals is None:
+            msg = "goals of unplayed match"
+            raise ValueError(msg)
+        return self.home_goals, self.away_goals
+
+    @property
     def outcome(self) -> int:
         """0 home win, 1 draw, 2 away win. Played matches only."""
-        if self.home_goals is None or self.away_goals is None:
-            msg = "outcome of unplayed match"
-            raise ValueError(msg)
-        if self.home_goals > self.away_goals:
+        home_goals, away_goals = self.goals
+        if home_goals > away_goals:
             return 0
-        if self.home_goals == self.away_goals:
+        if home_goals == away_goals:
             return 1
         return 2
 
 
-def load_snapshot(path: Path = SNAPSHOT) -> list[Match]:
+def load_snapshot() -> list[Match]:
     """Load the committed CC BY snapshot."""
-    with path.open(encoding="utf-8") as handle:
+    with SNAPSHOT.open(encoding="utf-8") as handle:
         return [
             Match(
                 day=date.fromisoformat(row["date"]),
@@ -86,34 +91,37 @@ def load_snapshot(path: Path = SNAPSHOT) -> list[Match]:
 
 def season_teams(matches: list[Match], season: int, division: str = "A") -> list[str]:
     """Teams in one season and division, sorted by name."""
-    teams = set()
-    for match in matches:
-        if match.season == season and match.division == division:
-            teams.add(match.home)
-            teams.add(match.away)
-    return sorted(teams)
+    return sorted(
+        {
+            team
+            for match in matches
+            if match.season == season and match.division == division
+            for team in (match.home, match.away)
+        }
+    )
 
 
-def table_stats(
-    matches: list[Match], season: int, teams: list[str]
-) -> dict[str, dict[str, int]]:
-    """Return current table numbers from played Série A matches."""
-    stats = {
-        team: {"points": 0, "wins": 0, "gf": 0, "ga": 0, "played": 0} for team in teams
+class TableStats(TypedDict):
+    """Current table numbers for one team."""
+
+    points: int
+    wins: int
+    gf: int
+    ga: int
+
+
+def table_stats(matches: list[Match], teams: list[str]) -> dict[str, TableStats]:
+    """Table numbers from played matches the caller already selected."""
+    stats: dict[str, TableStats] = {
+        team: {"points": 0, "wins": 0, "gf": 0, "ga": 0} for team in teams
     }
     for match in matches:
-        if match.season != season or match.division != "A" or not match.played:
-            continue
-        if match.home not in stats or match.away not in stats:
-            continue
-        home_goals = match.home_goals or 0
-        away_goals = match.away_goals or 0
+        home_goals, away_goals = match.goals
         for team, scored, conceded in (
             (match.home, home_goals, away_goals),
             (match.away, away_goals, home_goals),
         ):
             entry = stats[team]
-            entry["played"] += 1
             entry["gf"] += scored
             entry["ga"] += conceded
         if home_goals > away_goals:
@@ -128,7 +136,7 @@ def table_stats(
     return stats
 
 
-def table_order(stats: dict[str, dict[str, int]]) -> list[str]:
+def table_order(stats: dict[str, TableStats]) -> list[str]:
     """Teams ordered by points, wins, goal difference, goals for."""
     return sorted(
         stats,
@@ -140,10 +148,6 @@ def table_order(stats: dict[str, dict[str, int]]) -> list[str]:
             team,
         ),
     )
-
-
-def _api_team(name: str) -> str:
-    return API_ALIASES.get(name, name)
 
 
 def fetch_api_season(api_key: str, season: int) -> list[Match]:
@@ -163,8 +167,12 @@ def fetch_api_season(api_key: str, season: int) -> list[Match]:
                 season=season,
                 division="A",
                 round=int(item.get("matchday") or 0),
-                home=_api_team(item["homeTeam"]["name"]),
-                away=_api_team(item["awayTeam"]["name"]),
+                home=API_ALIASES.get(
+                    item["homeTeam"]["name"], item["homeTeam"]["name"]
+                ),
+                away=API_ALIASES.get(
+                    item["awayTeam"]["name"], item["awayTeam"]["name"]
+                ),
                 home_goals=full_time.get("home"),
                 away_goals=full_time.get("away"),
             )
@@ -179,7 +187,7 @@ def load_matches(api_key: str | None) -> tuple[list[Match], str]:
     failure falls back to the snapshot alone.
     """
     snapshot = load_snapshot()
-    if api_key is None or api_key == "":
+    if api_key is None:
         return snapshot, "snapshot"
     latest = max(match.season for match in snapshot)
     for season in (latest + 1, latest):

@@ -19,7 +19,9 @@ from brasileirao_rankings.simulate import simulate
 # Frozen by scripts/benchmark.py dev; see BENCHMARK.md and results/.
 PENALTY = 2.0
 HALF_LIFE = 270.0
-SIM_MAP = {"gd_slope": 1.0856, "gd_intercept": -0.0776, "total_goals": 2.3205}
+GD_SLOPE = 1.0856
+GD_INTERCEPT = -0.0776
+TOTAL_GOALS = 2.3205
 STYLE = """
 <style>
 .ranking-wrap {overflow-x: auto;}
@@ -49,7 +51,7 @@ def _pct(value: float) -> str:
 
 def _distribution(probs: list[float]) -> str:
     """Mini histogram of final-position probability, 1st left to 20th."""
-    peak = max(probs) or 1.0
+    peak = max(probs)
     bars = []
     for i, prob in enumerate(probs):
         height = 22 * prob / peak
@@ -81,9 +83,9 @@ def _api_key() -> str | None:
     return str(value) if value else None
 
 
-def _lambdas(fit: models.Fit, home: str, away: str) -> tuple[float, float]:
-    goal_diff = SIM_MAP["gd_slope"] * fit.diff(home, away) + SIM_MAP["gd_intercept"]
-    total = max(SIM_MAP["total_goals"], abs(goal_diff) + 0.4)
+def _lambdas(fit: models.RatingFit, home: str, away: str) -> tuple[float, float]:
+    goal_diff = GD_SLOPE * fit.diff(home, away) + GD_INTERCEPT
+    total = max(TOTAL_GOALS, abs(goal_diff) + 0.4)
     return (total + goal_diff) / 2.0, (total - goal_diff) / 2.0
 
 
@@ -96,7 +98,7 @@ def main() -> None:
         {match.season for match in matches if match.division == "A"}, reverse=True
     )
     left, middle, right = st.columns([1, 2, 1])
-    season = left.selectbox("Temporada", seasons, index=0)
+    season = left.selectbox("Temporada", seasons)
     season_matches = [
         match for match in matches if match.season == season and match.division == "A"
     ]
@@ -115,7 +117,7 @@ def main() -> None:
         round_days = [
             match.day for match in season_matches if match.round == round_number
         ]
-        cutoff = max(round_days) if round_days else max(m.day for m in season_matches)
+        cutoff = max(round_days)
     teams = season_teams(matches, season)
     as_of = [
         match
@@ -125,7 +127,7 @@ def main() -> None:
         and match.played
         and match.day <= cutoff
     ]
-    stats = table_stats(as_of, season, teams)
+    stats = table_stats(as_of, teams)
     order = table_order(stats)
     table_position = {team: i + 1 for i, team in enumerate(order)}
     train = [
@@ -139,7 +141,7 @@ def main() -> None:
             and match.round > round_number
         )
     ]
-    fit = models.fit_ridge_gd(train, PENALTY, HALF_LIFE, cutoff, None)
+    fit = models.fit_ridge_gd(train, PENALTY, HALF_LIFE, cutoff)
     fixtures = [
         match for match in season_matches if not (match.played and match.day <= cutoff)
     ]
@@ -149,35 +151,30 @@ def main() -> None:
         fixtures,
         [_lambdas(fit, match.home, match.away) for match in fixtures],
     )
-    rating_rank = {
-        team: i + 1
-        for i, team in enumerate(sorted(teams, key=lambda team: -fit.rating(team)))
-    }
     shown = (
-        order if sort_by != "Rating" else sorted(teams, key=lambda t: rating_rank[t])
+        order if sort_by != "Rating" else sorted(teams, key=lambda t: -fit.rating(t))
     )
     rows = []
     for team in shown:
-        entry = probabilities[team]
+        probs = probabilities[team]
         crest = CRESTS.get(team)
         image = f'<img src="{crest}" alt="">' if crest is not None else ""
-        champion = entry["champion"]
-        relegation = entry["relegation"]
+        champion, relegation = probs[0], sum(probs[-4:])
         rows.append(
             "<tr>"
             f'<td class="rank">{table_position[team]}</td>'
             f"<td>{image}{html.escape(team)}</td>"
             f'<td class="num">{stats[team]["points"]}</td>'
             f'<td class="num">{fit.rating(team):.2f}</td>'
-            f"<td>{_distribution(entry['position_probs'])}</td>"
+            f"<td>{_distribution(probs)}</td>"
             f'<td class="num heat"{_heat(champion)}>{_pct(champion)}</td>'
             f'<td class="num heat"{_heat(relegation)}>{_pct(relegation)}</td>'
             "</tr>"
         )
     heads = (
-        "".join(f'<th class="num">{name}</th>' for name in ("Pontos", "Rating"))
-        + "<th>Toda posição</th>"
-        + '<th class="num">Título %</th><th class="num">Rebaixamento %</th>'
+        '<th class="num">Pontos</th><th class="num">Rating</th>'
+        "<th>Toda posição</th>"
+        '<th class="num">Título %</th><th class="num">Rebaixamento %</th>'
     )
     st.markdown(STYLE, unsafe_allow_html=True)
     st.markdown(
